@@ -116,7 +116,14 @@
 
   const B = c => c.type === 'B', C = c => c.type === 'C';
   // Türzarge an Wand bzw. Decke befestigen: B3 gar nicht, B2/B4 an der Wand, C2/C4 an Wand und Decke, C3 an der Decke
-  const ZW = c => c.door !== 'M', ZD = c => c.type === 'C', ZB = c => ZW(c) || ZD(c);
+  const ZW = c => c.door !== 'M' && !(c.cable && c.cc.includes(c.door)), ZD = c => c.type === 'C', ZB = c => ZW(c) || ZD(c);
+  // Kabelkanal (Lena 24.11.2026): links und rechts vom Kabelkanal je ein eigener, vollständiger Rahmen; beide werden an den
+  // Kabelkanal geschraubt. Zum Seitenteil hin bekommt das Seitenteil ein eigenes senkrechtes Basisrahmenprofil (wie an der Wand),
+  // an der Wand sitzt die Türzarge direkt am Kabelkanal; bei B im Oberlichtbereich ein senkrechtes Profil zwischen Glas und Kanal.
+  const ccOn = c => c.cable ? c.cc : [];
+  const wallSide = (c, s) => c.door !== 'M' && (c.door === 'L') === (s === 'L');
+  const ccP = c => ccOn(c).filter(s => !wallSide(c, s)), ccW = c => ccOn(c).filter(s => wallSide(c, s));
+  const panelDoor = c => ['L', 'R'].filter(s => !wallSide(c, s) && !ccOn(c).includes(s));   // Türseiten direkt am Seitenteil
   const f = n => 'img/fig/' + n + '.jpg';
   // Verbindungszeichnungen sind für Tür rechts/mittig gezeichnet – bei Tür links gespiegelt anzeigen (passend zum 3D-Modell)
   const fx = n => c => f(n) + (c.door === 'L' ? '#flip' : '');
@@ -142,11 +149,12 @@
     {
       id: 'vorbereiten', phase: 'prep', view: 'overview',
       title: 'Profile vorbereiten und Bohrungen setzen',
-      parts: c => ZB(c) ? [1, 2, 4, 'CS'] : [2, 4, 'CS'],
+      parts: c => (ZB(c) ? [1, 2, 4, 'CS'] : [2, 4, 'CS']).concat(ccW(c).length ? [CC(c).parts[0]] : []),
       text: [
-        'Profile auf einer weichen Unterlage am Boden auslegen. Der Rahmen wird <b>liegend vormontiert</b>, um Kratzer zu vermeiden.',
+        'Profile auf einer weichen Unterlage am Boden auslegen, um Kratzer zu vermeiden. Der Rahmen wird <b>liegend vormontiert</b>.',
         { t: 'In Basisrahmenprofil <b>(2)</b> und Deckenprofil <b>(4)</b> Befestigungslöcher bohren: an beiden Profilenden und entlang des Profils alle <b>30–60 cm</b>.', fig: [f('A_drill'), f('B_drill')] },
         c => !ZB(c) ? null : { t: ZW(c) && ZD(c) ? 'Ebenso im Türzargenprofil <b>(1)</b> an der Wandseite und oben zur Decke.' : ZW(c) ? 'Ebenso im Türzargenprofil <b>(1)</b> an der Wandseite.' : 'Ebenso im Türzargenprofil <b>(1)</b> oben zur Decke.', fig: [f('E_drill')] },
+        c => ccW(c).length ? 'Liegt ein Kabelkanal an der Wand, das Kabelkanal-Basisprofil ebenso an der Wandseite vorbohren: an beiden Enden und entlang des Profils alle <b>30–60 cm</b>.' : null,
         'Lochgröße und Abstand richten sich nach Untergrund und Schrauben.'
       ],
       notes: ['Der erforderliche Befestigungsabstand ist abhängig von den jeweiligen Gegebenheiten, insbesondere vom Untergrund und den auftretenden Belastungen, und ist bauseits festzulegen.', 'Die Profile werden in der Regel fertig zugeschnitten geliefert. Bei eigenem Zuschnitt: siehe Reiter <a href="#" data-act="cut-tab">Zuschnitt</a>.', 'Profile (2) oder (4) länger als 6 m werden mit dem 180°-Verbinder 41AL-OFFICE-CS verbunden.'],
@@ -163,7 +171,7 @@
       spots: ['frameMid'], hl: ['g8']
     },
     {
-      id: 'k', phase: 'frame', view: 'detail', cond: c => B(c) || c.door !== 'M',
+      id: 'k', phase: 'frame', view: 'detail', cond: c => B(c) || c.door !== 'M' || ccP(c).length > 0,
       title: 'Türrahmen-Ecken auf Gehrung verbinden',
       parts: [1, 13],
       text: [
@@ -173,18 +181,20 @@
       spots: ['K'], hl: ['p1']
     },
     {
-      id: 'n', phase: 'frame', view: 'detail', cond: c => B(c) && c.door !== 'M',
+      id: 'n', phase: 'frame', view: 'detail', cond: c => B(c) && (c.door !== 'M' || ccOn(c).length > 0),
       title: 'Türrahmen-Ecke mit Wandprofil darüber verbinden',
       parts: [1, 2, 10, 13],
       text: [
-        { t: 'An der wandseitigen Türrahmen-Ecke einen C-Verbinder <b>(13)</b> und einen T-Verbinder <b>(10)</b> in die Gehrung der Türzargenprofile <b>(1)</b> einschieben.', fig: [fx('N')] },
-        'Senkrechtes Basisrahmenprofil <b>(2)</b> von oben auf den T-Verbinder schieben – dieser läuft dann an der Wand bis zur Decke.',
+        c => ({ t: c.door === 'M' ? 'An der Türrahmen-Ecke neben dem Kabelkanal einen C-Verbinder <b>(13)</b> und einen T-Verbinder <b>(10)</b> in die Gehrung der Türzargenprofile <b>(1)</b> einschieben.' : 'An der wandseitigen Türrahmen-Ecke einen C-Verbinder <b>(13)</b> und einen T-Verbinder <b>(10)</b> in die Gehrung der Türzargenprofile <b>(1)</b> einschieben.', fig: [fx('N')] }),
+        c => c.door === 'M' ? 'Senkrechtes Basisrahmenprofil <b>(2)</b> von oben auf den T-Verbinder schieben – es läuft neben dem Kabelkanal bis zur Decke.' : 'Senkrechtes Basisrahmenprofil <b>(2)</b> von oben auf den T-Verbinder schieben – dieser läuft dann an der Wand bis zur Decke.',
+        c => c.door !== 'M' && ccP(c).length ? 'Mit Kabelkanal gilt das auch für die Türrahmen-Ecke am Kabelkanal: Dort sitzt im Bereich des Oberlichts ein senkrechtes Basisrahmenprofil <b>(2)</b> zwischen Oberlichtglas und Kabelkanal.' : null,
+        c => ccW(c).length ? 'Sitzt der Kabelkanal an der Wand, steht dieses senkrechte Basisrahmenprofil <b>(2)</b> zwischen Oberlichtglas und Kabelkanal.' : null,
         'Alles ausrichten und die Madenschrauben festziehen.'
       ],
       spots: ['N'], hl: ['p1', 'p2wall']
     },
     {
-      id: 'l', phase: 'frame', view: 'detail', cond: C,
+      id: 'l', phase: 'frame', view: 'detail', cond: c => C(c) && panelDoor(c).length > 0,
       title: 'Türrahmen mit Deckenprofil verbinden',
       parts: [1, 4, 10, 13],
       text: [
@@ -200,17 +210,19 @@
       parts: [4, 2, 11],
       text: [
         { t: 'CL-Verbinder <b>(11)</b> mit dem kurzen Schenkel in das Deckenprofil <b>(4)</b> schieben, das senkrechte Basisrahmenprofil <b>(2)</b> von unten aufschieben.', fig: [fx('J')] },
-        'Profile <b>stumpf</b> stoßen (nicht auf Gehrung), ausrichten und die Madenschrauben festziehen.'
+        'Profile <b>stumpf</b> stoßen (nicht auf Gehrung), ausrichten und die Madenschrauben festziehen.',
+        c => ccP(c).length ? 'Ebenso neben dem Kabelkanal: Das Seitenteil hat dort ein eigenes senkrechtes Basisrahmenprofil <b>(2)</b> und wird genauso angeschlossen wie an der Wand.' : null
       ],
       spots: ['J'], hl: ['p4', 'p2wall']
     },
     {
-      id: 'i', phase: 'frame', view: 'detail',
+      id: 'i', phase: 'frame', view: 'detail', cond: c => panelDoor(c).length > 0,
       title: 'Basisrahmenprofil mit Türrahmen verbinden',
       parts: [2, 1, 13],
       text: [
         { t: 'C-Verbinder <b>(13)</b> in das Ende des Basisrahmenprofils <b>(2)</b> schieben und das Türzargenprofil <b>(1)</b> von oben aufstecken.', fig: [fx('I')] },
-        'Basisrahmenprofil stumpf an den Türrahmen schieben, ausrichten und die Madenschrauben festziehen.'
+        'Basisrahmenprofil stumpf an den Türrahmen schieben, ausrichten und die Madenschrauben festziehen.',
+        c => ccP(c).length ? 'Auf der Seite mit Kabelkanal entfällt dieser Anschluss: Dort bekommt das Seitenteil ein eigenes senkrechtes Basisrahmenprofil <b>(2)</b> – wie an der Wand.' : null
       ],
       spots: ['I'], hl: ['p2floor', 'p1']
     },
@@ -220,10 +232,31 @@
       parts: [2, 13],
       text: [
         { t: 'C-Verbinder <b>(13)</b> in das waagrechte Basisrahmenprofil <b>(2)</b> schieben und das senkrechte Basisrahmenprofil <b>(2)</b> von oben aufstecken – Ecke auf <b>Gehrung</b>.', fig: [fx('H')] },
-        'Ecke schließen und die Madenschrauben festziehen.'
+        'Ecke schließen und die Madenschrauben festziehen.',
+        c => ccP(c).length ? 'Ebenso neben dem Kabelkanal: Das Seitenteil hat dort ein eigenes senkrechtes Basisrahmenprofil <b>(2)</b> und wird genauso angeschlossen wie an der Wand.' : null
       ],
       spots: ['H'], hl: ['p2floor', 'p2wall']
+    },    {
+      // Option Kabelkanal (Lena, 21.10.2026): wird beim Zusammenbau des Rahmens vor Ort mit eingebaut,
+      // Befestigung mit bauseits beigestellten selbstbohrenden Schrauben (Zeichnung 007JH026.015B)
+      id: 'kabelkanal', phase: 'frame', view: 'area', option: true,
+      cond: c => c.cable && c.cc.length > 0,
+      title: 'Kabelkanal einbauen (Option)',
+      parts: c => CC(c).parts,
+      text: [
+        // Schnitt mit Maßen passend zur gewählten Größe CC 80 / CC 130 (Lena 23.11.2026)
+        c => ({ t: CC_TEXT(c, c.cc.length > 1 ? 'LR' : c.cc[0]), fig: ccOn(c).map(sd => 'img/fig/' + CC(c).fig + '_' + (wallSide(c, sd) ? 'wall' : 'panel') + '_' + (sd === 'L' ? 'r' : 'l') + '.jpg') }),
+        'Der Kabelkanal wird beim Zusammenbau des Rahmens am Boden gleich mit eingebaut und geht <b>immer vom Boden bis zur Decke</b>. Basisrahmen- und Deckenprofil laufen nicht durch – sie werden am Kabelkanal unterbrochen.',
+        c => ccP(c).length ? 'Links und rechts vom Kabelkanal steht je ein eigener, vollständiger Rahmen: auf der Türseite das Türzargenprofil <b>(1)</b>, auf der Seitenteil-Seite ein senkrechtes Basisrahmenprofil <b>(2)</b>, in dem das Glas sitzt. Beide Rahmen werden seitlich an den Kabelkanal geschraubt.' : null,
+        c => ccW(c).length ? 'Kabelkanal an der Wand: Er sitzt direkt an der Wand und wird – vorgebohrt wie die Wandprofile – an der Wand verschraubt. Das Türzargenprofil <b>(1)</b> wird seitlich an den Kabelkanal geschraubt.' : null,
+        c => B(c) ? 'Mit Oberlicht: Im Bereich des Oberlichts sitzt zwischen Oberlichtglas und Kabelkanal ein senkrechtes Basisrahmenprofil <b>(2)</b>.' : null,
+        c => `Kabelkanal-Basisprofil <b>(${CC(c).b})</b> seitlich mit dem Türzargenprofil <b>(1)</b> und dem Basisrahmenprofil <b>(2)</b> verschrauben – mit selbstbohrenden Schrauben, verteilt über die ganze Höhe.`,   // Schrauben sind im Schnitt oben eingezeichnet (altes Schraubenbild entfernt, Lena 02.12.2026)
+        c => `Nach der Elektroinstallation das Abdeckprofil <b>(${CC(c).c})</b> an die Gegebenheiten vor Ort anpassen (z. B. Aussparungen für Schalter und Steckdosen), auf Länge zuschneiden und einsetzen.`
+      ],
+      notes: ['Selbstbohrende Schrauben (Profilverbindung inkl. Befestigungsmittel) werden bauseits beigestellt.'],
+      spots: ['cc'], hl: ['cc']
     },
+
     // Option Eckpfosten (Lena, 11.11.2026): ersetzt die Gehrungsecke – Eckpfosten vom Boden bis zur Decke.
     // Er wird wie die übrigen Profile im Liegen an den Hauptrahmen angeschlossen; die Rückwand folgt nach dem Aufstellen.
     {
@@ -231,7 +264,7 @@
       title: 'Eckpfosten vorbereiten',
       parts: ['FC', 11, 13],
       text: [
-        'Der Eckpfosten <b>(28)</b> reicht vom Boden bis zur Decke.',
+        'Der Eckpfosten <b>(28)</b> geht <b>immer vom Boden bis zur Decke</b>. Basisrahmen- und Deckenprofil laufen nicht durch – sie werden am Eckpfosten unterbrochen und stoßen stumpf an.',
         { t: 'Oben zwei CL-Verbinder <b>(11)</b> und unten zwei C-Verbinder <b>(13)</b> in den Eckpfosten <b>(28)</b> einschieben.', fig: ['img/fig/CP_post_t.jpg', 'img/fig/CP_post_b.jpg'], row: true },
         'Madenschrauben erst nach dem Anschließen der Profile festziehen.'
       ],
@@ -243,26 +276,10 @@
       parts: ['FC', 2, 4, 11, 13],
       text: [
         'Den Eckpfosten noch im Liegen – wie zuvor die Basisrahmenprofile – am Ende des Hauptrahmens zur Ecke anschließen.',
-        { t: 'Basisrahmenprofil <b>(2)</b> unten auf einen C-Verbinder <b>(13)</b> und Deckenprofil <b>(4)</b> oben auf einen CL-Verbinder <b>(11)</b> schieben und stumpf (90°) an den Eckpfosten <b>(28)</b> stoßen.', fig: ['img/fig/CP_join.jpg'] },
+        { t: 'Basisrahmenprofil <b>(2)</b> unten auf einen C-Verbinder <b>(13)</b> und Deckenprofil <b>(4)</b> oben auf einen CL-Verbinder <b>(11)</b> schieben und stumpf (90°) an den Eckpfosten <b>(28)</b> stoßen.', fig: ['img/fig/CP_join_a.jpg'] },
         'Ausrichten und die Madenschrauben dieser beiden Verbinder festziehen. Die zweiten Verbinder bleiben für die Rückwand frei.'
       ],
       spots: ['M'], hl: ['cpost', 'p4', 'p2floor']
-    },
-    {
-      // Option Kabelkanal (Lena, 21.10.2026): wird beim Zusammenbau des Rahmens vor Ort mit eingebaut,
-      // Befestigung mit bauseits beigestellten selbstbohrenden Schrauben (Zeichnung 007JH026.015B)
-      id: 'kabelkanal', phase: 'frame', view: 'area', option: true,
-      cond: c => c.cable && c.cc.length > 0,
-      title: 'Kabelkanal einbauen (Option)',
-      parts: c => CC(c).parts,
-      text: [
-        c => CC_TEXT(c, c.cc.length > 1 ? 'LR' : c.cc[0]),
-        'Der Kabelkanal wird beim Zusammenbau des Rahmens gleich mit eingebaut: Er sitzt zwischen Türzargenprofil <b>(1)</b> und Basisrahmenprofil <b>(2)</b>.',
-        c => ({ t: `Kabelkanal-Basisprofil <b>(${CC(c).b})</b> seitlich mit dem Türzargenprofil <b>(1)</b> und dem Basisrahmenprofil <b>(2)</b> verschrauben – mit selbstbohrenden Schrauben, verteilt über die ganze Höhe.`, fig: [f(CC(c).fig + '_schrauben')] }),
-        c => `Nach der Elektroinstallation das Abdeckprofil <b>(${CC(c).c})</b> an die Gegebenheiten vor Ort anpassen (z. B. Aussparungen für Schalter und Steckdosen), auf Länge zuschneiden und einsetzen.`
-      ],
-      notes: ['Selbstbohrende Schrauben (Profilverbindung inkl. Befestigungsmittel) werden bauseits beigestellt.'],
-      spots: ['cc'], hl: ['cc']
     },
     {
       id: 'aufstellen', phase: 'set', view: 'overview',
@@ -292,7 +309,7 @@
       parts: ['FC', 2, 4, 11, 13],
       text: [
         'Rahmen der Rückwand an den aufgestellten Hauptrahmen mit Eckpfosten heranführen.',
-        { t: 'Basisrahmenprofil <b>(2)</b> der Rückwand unten auf den zweiten C-Verbinder <b>(13)</b> und Deckenprofil <b>(4)</b> oben auf den zweiten CL-Verbinder <b>(11)</b> schieben und stumpf (90°) an den Eckpfosten <b>(28)</b> stoßen.', fig: ['img/fig/CP_join.jpg'] },
+        { t: 'Basisrahmenprofil <b>(2)</b> der Rückwand unten auf den zweiten C-Verbinder <b>(13)</b> und Deckenprofil <b>(4)</b> oben auf den zweiten CL-Verbinder <b>(11)</b> schieben und stumpf (90°) an den Eckpfosten <b>(28)</b> stoßen.', fig: ['img/fig/CP_join_b.jpg'] },
         'Madenschrauben der Verbinder festziehen.'
       ],
       notes: ['Der Eckpfosten wird nicht zusätzlich an Boden oder Decke verschraubt: Er ist nur über die Verbinder mit den Basisrahmen- und Deckenprofilen verbunden und über die Clipprofile mit den Gläsern.'],
@@ -311,11 +328,12 @@
     {
       id: 'befestigen', phase: 'set', view: 'overview',
       title: 'Rahmen befestigen',
-      parts: c => ZB(c) ? [1, 2, 4] : [2, 4],
+      parts: c => (ZB(c) ? [1, 2, 4] : [2, 4]).concat(ccW(c).length ? [CC(c).parts[0]] : []),
       text: [
         { t: 'Deckenprofil <b>(4)</b> an der Decke verschrauben.', fig: [f('fasten_ceiling')] },
         { t: 'Basisrahmenprofile <b>(2)</b> an Wand und Boden verschrauben.', fig: [f('fasten2')] },
         c => !ZB(c) ? null : { t: ZW(c) && ZD(c) ? 'Türzargenprofil <b>(1)</b> an der Wand und oben an der Decke verschrauben – die Zargendichtung deckt die Schrauben später ab.' : ZW(c) ? 'Türzargenprofil <b>(1)</b> an der Wand verschrauben – die Zargendichtung deckt die Schrauben später ab.' : 'Türzargenprofil <b>(1)</b> oben an der Decke verschrauben – die Zargendichtung deckt die Schrauben später ab.', fig: [f('fasten_frame'), { src: f('E_section'), size: 'sm', info: 'Nur zur Info: Die Zargendichtung (8) wird erst später ausgeklinkt und danach wieder eingedrückt.' }] },
+        c => ccW(c).length ? 'Kabelkanal an der Wand: das Kabelkanal-Basisprofil wie die Wandprofile an der Wand verschrauben.' : null,
         'Befestigungspunkte alle <b>30–60 cm</b>; Schrauben und Dübel passend zum Untergrund wählen.'
       ],
       notes: ['Der erforderliche Befestigungsabstand ist abhängig von den jeweiligen Gegebenheiten, insbesondere vom Untergrund und den auftretenden Belastungen, und ist bauseits festzulegen.', 'Schraubenköpfe müssen bündig sitzen. Spalt zwischen Profil und Mauerwerk gegebenenfalls hinterfüllen. Im Bereich der Befestigungspunkte unterlegen.'],
@@ -325,7 +343,7 @@
       id: 'anschlag', phase: 'glass', view: 'overview',
       title: 'Anschlagdichtung einsetzen',
       parts: c => c.post ? [9, 'EP14', 7, 3] : [9, 'EP14', 7],
-      notes: ['<b>Option dickeres Glas:</b> Bei <b>14 mm</b> Glas die Anschlagdichtung 14 mm <b>(17)</b>, bei <b>16 mm</b> Glas die Anschlagdichtung 16 mm <b>(7)</b> anstelle der Anschlagdichtung <b>(9)</b> verwenden.'],
+      notes: ['Die geschlossene Seite der Anschlagdichtung <b>(9)</b> (Abrissdichtung) muss immer auf der Außenseite liegen – also zum Glas hin, nicht zum Profil.', '<b>Option dickeres Glas:</b> Bei <b>14 mm</b> Glas die Anschlagdichtung 14 mm <b>(17)</b>, bei <b>16 mm</b> Glas die Anschlagdichtung 16 mm <b>(7)</b> anstelle der Anschlagdichtung <b>(9)</b> verwenden.'],
       text: [
         { t: 'Lippen der Anschlagdichtung <b>(9)</b> je nach Glasdicke der Fixverglasung entfernen: <b>8 mm</b> komplett verwenden · <b>10 mm</b> eine Lippe abziehen · <b>12 mm</b> beide Lippen abziehen.', fig: [f('gp_a'), f('gp_b')], row: true },
         { t: 'Anschlagdichtung in Deckenprofil <b>(4)</b> und Basisrahmenprofile <b>(2)</b> einziehen. Beim Türzargenprofil <b>(1)</b> die Anschlagdichtung in das Clipprofil <b>(3)</b> einziehen.', fig: c => [{ src: f('g9_4'), size: 'md' }, { src: f('g9_2'), size: 'md' }, { src: f('g9_1'), size: 'md' }] },
@@ -377,7 +395,7 @@
       id: 'glasstoss', phase: 'glass', view: 'area', cond: c => c.frameT, option: true,
       title: 'Glasstoßprofil einsetzen (Option)',
       parts: [5, 9, 'EP14', 7, 3, 6],
-      notes: ['<b>Option dickeres Glas:</b> Bei <b>14 mm</b> Glas die Anschlagdichtung 14 mm <b>(17)</b>, bei <b>16 mm</b> Glas die Anschlagdichtung 16 mm <b>(7)</b> anstelle der Anschlagdichtung <b>(9)</b> verwenden.'],
+      notes: ['Die geschlossene Seite der Anschlagdichtung <b>(9)</b> (Abrissdichtung) muss immer auf der Außenseite liegen – also zum Glas hin, nicht zum Profil.', '<b>Option dickeres Glas:</b> Bei <b>14 mm</b> Glas die Anschlagdichtung 14 mm <b>(17)</b>, bei <b>16 mm</b> Glas die Anschlagdichtung 16 mm <b>(7)</b> anstelle der Anschlagdichtung <b>(9)</b> verwenden.'],
       text: [
         c => c.type === 'B'
           ? `Glasstoßprofile <b>(5)</b> an allen Glasstößen setzen: im Seitenteil sowie zwischen Oberlicht und Seitenteil${c.door === 'M' ? ' (links und rechts der Tür)' : ''}.`
@@ -424,6 +442,7 @@
         { t: 'Dichtung vorbereiten.', fig: [{ src: f('TL_C2'), size: 'md', info: 'Beide Dichtungslippen abreißen – unabhängig von der Glasdicke.' }] },
         { t: 'Dichtung im Bereich des Oberlichts oben und seitlich in den Türrahmen einsetzen.', fig: [f('TL_C1')] }
       ],
+      notes: ['Die geschlossene Seite der Anschlagdichtung <b>(9)</b> (Abrissdichtung) muss immer auf der Außenseite liegen – also zum Glas hin, nicht zum Profil.'],
       spots: ['transom'], hl: ['transom']
     },
     {

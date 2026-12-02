@@ -72,7 +72,7 @@
       hl3d: { mesh: 0x00b1eb, edge: 0x007fab },   // Hervorhebung im 3D-Modell in CRL-Blau
       langs: ['en', 'es'], storageKey: 'fallbrook-lang',
       nr: p => p.crl || p.nr,
-      img: src => src.replace('img/profiles/', 'img/profiles-in/').replace('img/xl/parts/', 'img/xl/parts-in/'),   // Profilzeichnungen mit Zoll-Maßen (aus der CRL-Anleitung)
+      img: src => src.replace('img/profiles/', 'img/profiles-in/').replace('img/xl/parts/', 'img/xl/parts-in/').replace(/(img\/(?:xl\/)?fig\/cc\d+_(?:schnitt|panel_[lr]|wall_[lr]))\.jpg/, '$1_in.jpg'),   // Profilzeichnungen mit Zoll-Maßen (aus der CRL-Anleitung)
       text: s => {
         if (typeof s !== 'string' || !s) return s;
         let o = s;

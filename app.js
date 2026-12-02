@@ -338,6 +338,39 @@ function rerender() {
     return m;
   }
 
+  // Profilstück entlang einer Achse mit Schnitt an jedem Ende (Lena 24.11.2026: Gehrungen wie im Zuschnitt):
+  // axis 'x'|'y'|'z', a0…a1 Länge, cs = Querschnitt { x: [..], y: [..], z: [..] } (die beiden anderen Achsen),
+  // cut0/cut1 = null (gerade) oder { along: Querachse, ref, sign } → Endpunkt = a + sign · (Koordinate − ref) (45°-Gehrung)
+  function member(group, axis, a0, a1, cs, cut0, cut1, mat, tags = []) {
+    const [u, v] = { x: ['y', 'z'], y: ['x', 'z'], z: ['x', 'y'] }[axis];
+    const corners = [[cs[u][0], cs[v][0]], [cs[u][1], cs[v][0]], [cs[u][1], cs[v][1]], [cs[u][0], cs[v][1]]];
+    const P = (a, cu, cv) => { const p = { x: 0, y: 0, z: 0 }; p[axis] = a; p[u] = cu; p[v] = cv; return new THREE.Vector3(p.x, p.y, p.z); };
+    const end = (a, cut, cu, cv) => cut ? a + cut.sign * ((cut.along === u ? cu : cv) - cut.ref) : a;
+    const st = corners.map(([cu, cv]) => P(end(a0, cut0, cu, cv), cu, cv));
+    const en = corners.map(([cu, cv]) => P(end(a1, cut1, cu, cv), cu, cv));
+    const quads = [[st[0], st[1], st[2], st[3]], [en[0], en[1], en[2], en[3]]];
+    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; quads.push([st[i], st[j], en[j], en[i]]); }
+    const c = new THREE.Vector3(); st.concat(en).forEach(p => c.add(p)); c.multiplyScalar(1 / 8);
+    const pos = [];
+    quads.forEach(([a, b, d, e]) => [[a, b, d], [a, d, e]].forEach(t => {
+      const n = new THREE.Vector3().subVectors(t[1], t[0]).cross(new THREE.Vector3().subVectors(t[2], t[0]));
+      const m = new THREE.Vector3().add(t[0]).add(t[1]).add(t[2]).multiplyScalar(1 / 3).sub(c);
+      (n.dot(m) < 0 ? [t[0], t[2], t[1]] : t).forEach(p => pos.push(p.x, p.y, p.z));
+    }));
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, mat);
+    m.userData = { tags, base: mat };
+    m.castShadow = true; m.receiveShadow = true;
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), M.edge);
+    edges.userData.base = M.edge;
+    m.add(edges);
+    group.add(m);
+    if (tags.length) pickables.push(m);
+    return m;
+  }
+
 function addMesh(group, geo, mat, tags, pos, rot) {
   const m = new THREE.Mesh(geo, mat);
   m.position.set(...pos);
@@ -377,6 +410,8 @@ function cyl(group, r, len, axis, mat, tags, pos) {
     }
     pickables = [];
     const g = new THREE.Group();
+    // Seitenteile, Wand-/Decken-/Basisprofile, Glas und Eckpfosten: hinten bündig mit Türzarge und Kabelkanal (wie im Schnitt, Lena 24.11.2026)
+    const gp = new THREE.Group(); gp.position.z = (FD - DD) / 2; g.add(gp);
     const A = { H: [], I: [], J: [], K: [], L: [], M: [], N: [], glass: [], over: [], blocks: [], frameT: [], hinge: [], strike: [], handle: [], notch: [], door: [], transom: [], tlCarrier: [], sd: [], frameMid: [], cc: [], ccSlots: [] };
     const zf = 0.03; // Anker leicht vor der Wandebene
     const tJ = [];   // Glasstoßprofile (für den Zuschnitt)
@@ -403,34 +438,51 @@ function cyl(group, r, len, axis, mat, tags, pos) {
     if (wallL) box(g, -0.12, 0, -0.5, 0, H, 0.5, M.wall);
     if (wallR) box(g, W, 0, -0.5, W + 0.12, H, 0.5, M.wall);
 
-    // Deckenprofil (4): B durchgehend, C nur über den Seitenteilen
-    if (isB) box(g, 0, H - F, -FD / 2, W, H, FD / 2, M.alu, ['p4']);
+    // Eckpfosten und Kabelkanal gehen immer vom Boden bis zur Decke – Basisrahmen- und Deckenprofil werden daran
+    // unterbrochen (Lena 23.11.2026): Profile an der Ecke um die Pfostenbreite kürzen, über dem Kabelkanal aussetzen
+    const POSTW = cfg.post && cornerSide ? (cfg.xl ? 0.049 : 0.037) : 0;
+    const trim = (x0, x1) => [cornerSide === 'L' && x0 === 0 ? x0 + POSTW : x0, cornerSide === 'R' && x1 === W ? x1 - POSTW : x1];
+    // Deckenprofil (4): B durchgehend (außer über dem Kabelkanal), C nur über den Seitenteilen
+    if (isB) {
+      let cx = 0;
+      S.filter(sg => sg.t === 'cc').concat([{ x0: W, x1: W }]).forEach(sg => { if (sg.x0 > cx) { const [a, b] = trim(cx, sg.x0); member(gp, 'x', a, b, { y: [H - F, H], z: [-FD / 2, FD / 2] }, cornerSide === 'L' && !cfg.post && a === 0 ? { along: 'z', ref: FD / 2, sign: -1 } : null, cornerSide === 'R' && !cfg.post && b === W ? { along: 'z', ref: FD / 2, sign: 1 } : null, M.alu, ['p4']); } cx = sg.x1; });
+    }
 
     const panels = S.filter(s => s.t === 'panel');
     panels.forEach((p, pi) => {
       const atWallL = p.x0 === 0 && wallL, atWallR = p.x1 === W && wallR;
-      box(g, p.x0, 0, -FD / 2, p.x1, F, FD / 2, M.alu, ['p2floor']);
-      if (!isB) box(g, p.x0, H - F, -FD / 2, p.x1, H, FD / 2, M.alu, ['p4']);
-      if (atWallL) { box(g, 0, F, -FD / 2, F, H - F, FD / 2, M.alu, ['p2wall']); A.H.push([F / 2, 0.02, zf]); A.J.push([F / 2, H - 0.02, zf]); }
-      if (atWallR) { box(g, W - F, F, -FD / 2, W, H - F, FD / 2, M.alu, ['p2wall']); A.H.push([W - F / 2, 0.02, zf]); A.J.push([W - F / 2, H - 0.02, zf]); }
+      const [tx0, tx1] = trim(p.x0, p.x1);
+      const zF = [-FD / 2, FD / 2];
+      const si0 = S.indexOf(p), vL = atWallL || (S[si0 - 1] && S[si0 - 1].t === 'cc'), vR = atWallR || (S[si0 + 1] && S[si0 + 1].t === 'cc');
+      const pmL = cornerSide === 'L' && !cfg.post && p.x0 === 0, pmR = cornerSide === 'R' && !cfg.post && p.x1 === W;   // Gehrung im Grundriss
+      const planL = { along: 'z', ref: FD / 2, sign: -1 }, planR = { along: 'z', ref: FD / 2, sign: 1 };
+      member(gp, 'x', tx0, tx1, { y: [0, F], z: zF }, pmL ? planL : vL ? { along: 'y', ref: 0, sign: 1 } : null, pmR ? planR : vR ? { along: 'y', ref: 0, sign: -1 } : null, M.alu, ['p2floor']);
+      if (!isB) member(gp, 'x', tx0, tx1, { y: [H - F, H], z: zF }, pmL ? planL : null, pmR ? planR : null, M.alu, ['p4']);
+      const vert = (x0, left) => member(gp, 'y', 0, H - F, { x: [x0, x0 + F], z: zF }, left ? { along: 'x', ref: x0, sign: 1 } : { along: 'x', ref: x0 + F, sign: -1 }, null, M.alu, ['p2wall']);
+      if (atWallL) { vert(0, true); A.H.push([F / 2, 0.02, zf]); A.J.push([F / 2, H - 0.02, zf]); }
+      if (atWallR) { vert(W - F, false); A.H.push([W - F / 2, 0.02, zf]); A.J.push([W - F / 2, H - 0.02, zf]); }
       const si = S.indexOf(p), doorL = S[si - 1] && S[si - 1].t === 'door', doorR = S[si + 1] && S[si + 1].t === 'door';
+      // Kabelkanal neben dem Seitenteil: das Seitenteil hat dort einen eigenen Rahmen – senkrechtes Basisrahmenprofil wie an der Wand
+      const ccBefore = S[si - 1] && S[si - 1].t === 'cc', ccAfter = S[si + 1] && S[si + 1].t === 'cc';
+      if (ccBefore) { vert(p.x0, true); A.H.push([p.x0 + F / 2, 0.02, zf]); A.J.push([p.x0 + F / 2, H - 0.02, zf]); }
+      if (ccAfter) { vert(p.x1 - F, false); A.H.push([p.x1 - F / 2, 0.02, zf]); A.J.push([p.x1 - F / 2, H - 0.02, zf]); }
       const jg = isB && cfg.frameT ? 0.0105 : 0.0015;   // halbe Fuge zum Oberlichtglas (mit Glasstoßprofil 21 mm, sonst 3 mm)
-      const gx0 = doorL ? p.x0 - DF / 2 + jg : p.x0 + (p.x0 === 0 ? F * 0.5 : 0.015);
-      const gx1 = doorR ? p.x1 + DF / 2 - jg : p.x1 - (p.x1 === W ? F * 0.5 : 0.015);
+      const gx0 = doorL ? p.x0 - DF / 2 + jg : p.x0 + (p.x0 === 0 || ccBefore ? F * 0.5 : 0.015);
+      const gx1 = doorR ? p.x1 + DF / 2 - jg : p.x1 - (p.x1 === W || ccAfter ? F * 0.5 : 0.015);
       // Mit Glasstoß wird das Seitenteilglas geteilt: links und rechts vom Glasstoßprofil je eine Scheibe
       if (twoPane(pi)) {
         const mx = (p.x0 + p.x1) / 2, gap = cfg.frameT ? 0.0105 : 0.0015;
-        box(g, gx0, F, -GT / 2, mx - gap, H - F, GT / 2, M.glass, ['glass']);
-        box(g, mx + gap, F, -GT / 2, gx1, H - F, GT / 2, M.glass, ['glass']);
+        box(gp, gx0, F, -GT / 2, mx - gap, H - F, GT / 2, M.glass, ['glass']);
+        box(gp, mx + gap, F, -GT / 2, gx1, H - F, GT / 2, M.glass, ['glass']);
       } else {
-        box(g, gx0, F, -GT / 2, gx1, H - F, GT / 2, M.glass, ['glass']);
+        box(gp, gx0, F, -GT / 2, gx1, H - F, GT / 2, M.glass, ['glass']);
       }
       A.glass.push([(p.x0 + p.x1) / 2, 1.35, zf]);
       const pm = (p.x0 + p.x1) / 2;
-      (twoPane(pi) ? [p.x0 + 0.12, pm - 0.12, pm + 0.12, p.x1 - 0.12] : [p.x0 + 0.12, p.x1 - 0.12]).forEach(bx => { box(g, bx - 0.04, F - 0.006, -0.01, bx + 0.04, F - 0.001, 0.01, M.wood, ['blocks']); A.blocks.push([bx, F, zf]); });
+      (twoPane(pi) ? [p.x0 + 0.12, pm - 0.12, pm + 0.12, p.x1 - 0.12] : [p.x0 + 0.12, p.x1 - 0.12]).forEach(bx => { box(gp, bx - 0.04, F - 0.006, -0.01, bx + 0.04, F - 0.001, 0.01, M.wood, ['blocks']); A.blocks.push([bx, F, zf]); });
       if (twoPane(pi) && cfg.frameT) {
         const mx = (p.x0 + p.x1) / 2;
-        box(g, mx - 0.024, F, -FD / 2, mx + 0.024, H - F, FD / 2, M.alu, ['frameT']);
+        box(gp, mx - 0.024, F, -FD / 2, mx + 0.024, H - F, FD / 2, M.alu, ['frameT']);
         tJ.push({ x: mx, y0: F, y1: H - F, door: false });
         A.frameT.push([mx, 1.35, zf]);
       }
@@ -440,9 +492,11 @@ function cyl(group, r, len, axis, mat, tags, pos) {
     const d = S.find(s => s.t === 'door');
     const fTop = isB ? HD + DF : H;                       // Oberkante Türrahmen
     const innerTop = isB ? HD : H - DF;                   // Unterkante waagrechter Türrahmen
-    box(g, d.x0, 0, -DD / 2, d.x0 + DF, fTop, DD / 2, M.alu, ['p1']);
-    box(g, d.x1 - DF, 0, -DD / 2, d.x1, fTop, DD / 2, M.alu, ['p1']);
-    box(g, d.x0, innerTop, -DD / 2, d.x1, fTop, DD / 2, M.alu, ['p1']);
+    // Türzarge: obere Ecken auf Gehrung (45°)
+    const zD = [-DD / 2, DD / 2];
+    member(g, 'y', 0, fTop, { x: [d.x0, d.x0 + DF], z: zD }, null, { along: 'x', ref: d.x0, sign: -1 }, M.alu, ['p1']);
+    member(g, 'y', 0, fTop, { x: [d.x1 - DF, d.x1], z: zD }, null, { along: 'x', ref: d.x1, sign: 1 }, M.alu, ['p1']);
+    member(g, 'x', d.x0, d.x1, { y: [innerTop, fTop], z: zD }, { along: 'y', ref: fTop, sign: -1 }, { along: 'y', ref: fTop, sign: 1 }, M.alu, ['p1']);
     const di = S.indexOf(d), panelL = S[di - 1] && S[di - 1].t === 'panel', panelR = S[di + 1] && S[di + 1].t === 'panel';
     const panelSides = [];                                // Türrahmenseiten, an die ein Seitenteil grenzt
     if (panelL) panelSides.push(d.x0 + DF / 2);
@@ -453,23 +507,26 @@ function cyl(group, r, len, axis, mat, tags, pos) {
     if (isB) {
       // Oberlicht über der Tür + bei Tür an der Wand senkrechtes Fixrahmenprofil bis zur Decke
       let ox0 = d.x0, ox1 = d.x1;
-      if (wallSideX !== null) {
-        const wx0 = hingeRight ? d.x1 - F : d.x0, wx1 = hingeRight ? d.x1 : d.x0 + F;
-        box(g, wx0, fTop, -FD / 2, wx1, H - F, FD / 2, M.alu, ['p2wall']);
-        A.N.push([wallSideX, innerTop + DF / 2, zf]);
+      // senkrechtes Profil über der Türzarge bis zur Decke: an der Wand und neben dem Kabelkanal (zwischen Oberlichtglas und Kanal)
+      const upL = (wallSideX !== null && !hingeRight) || (S[di - 1] && S[di - 1].t === 'cc');
+      const upR = (wallSideX !== null && hingeRight) || (S[di + 1] && S[di + 1].t === 'cc');
+      [[upL, false], [upR, true]].filter(u => u[0]).forEach(([, right]) => {
+        const wx0 = right ? d.x1 - F : d.x0, wx1 = right ? d.x1 : d.x0 + F;
+        box(gp, wx0, fTop, -FD / 2, wx1, H - F, FD / 2, M.alu, ['p2wall']);
+        A.N.push([right ? d.x1 - DF / 2 : d.x0 + DF / 2, innerTop + DF / 2, zf]);
         A.J.push([(wx0 + wx1) / 2, H - 0.02, zf]);
-        if (hingeRight) ox1 = d.x1 - F * 0.5; else ox0 = d.x0 + F * 0.5;
-      }
+        if (right) ox1 = d.x1 - F * 0.5; else ox0 = d.x0 + F * 0.5;
+      });
       // Mit Glasstoß: Oberlichtglas endet am Glasstoßprofil zum Seitenteil
       const og = cfg.frameT ? 0.0105 : 0.0015;
       if (panelL) ox0 = d.x0 + DF / 2 + og;
       if (panelR) ox1 = d.x1 - DF / 2 - og;
-      box(g, ox0, fTop, -GT / 2, ox1, H - F, GT / 2, M.glass, ['over']);
+      box(gp, ox0, fTop, -GT / 2, ox1, H - F, GT / 2, M.glass, ['over']);
       A.over.push([(d.x0 + d.x1) / 2, (fTop + H) / 2, zf]);
       // Option Glasstoß: auch dort, wo Oberlichtglas und Seitenteilglas wirklich aneinanderstoßen
       if (cfg.frameT) {
         [panelL ? d.x0 + DF / 2 : null, panelR ? d.x1 - DF / 2 : null].filter(x => x !== null).forEach(jx => {
-          box(g, jx - DF / 2, fTop, -FD / 2, jx + DF / 2, H - F, FD / 2, M.alu, ['frameT']);
+          box(gp, jx - DF / 2, fTop, -FD / 2, jx + DF / 2, H - F, FD / 2, M.alu, ['frameT']);
           tJ.push({ x: jx, y0: fTop, y1: H - F, door: true, side: jx < (d.x0 + d.x1) / 2 ? 1 : -1 });
           A.frameT.push([jx, (fTop + H - F) / 2, zf]);
         });
@@ -478,6 +535,9 @@ function cyl(group, r, len, axis, mat, tags, pos) {
     } else {
       panelSides.forEach(px => A.L.push([px, H - DF / 2, zf]));
       if (wallSideX !== null) A.K.push([wallSideX, H - DF / 2, zf]);
+      // Türrahmen-Ecke zum Kabelkanal: Gehrungsecke wie an der Wand
+      if (S[di - 1] && S[di - 1].t === 'cc' && wallSideX !== d.x0 + DF / 2) A.K.push([d.x0 + DF / 2, H - DF / 2, zf]);
+      if (S[di + 1] && S[di + 1].t === 'cc' && wallSideX !== d.x1 - DF / 2) A.K.push([d.x1 - DF / 2, H - DF / 2, zf]);
     }
 
     // Top Light (nur C): Oberlichtglas im Türrahmen
@@ -560,9 +620,11 @@ function cyl(group, r, len, axis, mat, tags, pos) {
 
     // Kabelkanal: senkrecht neben der Türzarge vom Boden bis zur Decke (Unterteil + Deckel)
     S.filter(sg => sg.t === 'cc').forEach(sg => {
-      const top = isB ? H - F : H;
-      box(g, sg.x0, 0, -CCD / 2, sg.x1, top, CCD / 2, M.alu, ['cc']);
-      box(g, sg.x0 + 0.012, 0.003, CCD / 2 - 0.002, sg.x1 - 0.012, top - 0.003, CCD / 2 + 0.0004, M.steel, ['cc']);   // Deckel bündig eingelegt
+      const top = H;   // immer bis zur Decke, das Deckenprofil ist dort unterbrochen
+      // hinten bündig mit den Rahmenprofilen (wie im Schnitt), CC 130 steht nur auf der Deckelseite vor (Lena 24.11.2026)
+      const cz0 = -DD / 2, cz1 = cz0 + CCD;
+      box(g, sg.x0, 0, cz0, sg.x1, top, cz1, M.alu, ['cc']);
+      box(g, sg.x0 + 0.012, 0.003, cz1 - 0.002, sg.x1 - 0.012, top - 0.003, cz1 + 0.0004, M.steel, ['cc']);   // Deckel bündig eingelegt
       A.cc.push([(sg.x0 + sg.x1) / 2, 1.2, zf]);
     });
     // mögliche Positionen zum Setzen/Entfernen im 3D-Modell
@@ -576,18 +638,21 @@ function cyl(group, r, len, axis, mat, tags, pos) {
     if (cornerSide) {
       const xe = cornerSide === 'L' ? 0 : W;
       const s = cornerSide === 'L' ? 1 : -1;           // Innenseite der Ecke
-      box(g, xe - FD / 2 + s * FD / 2, 0, -R, xe + FD / 2 + s * FD / 2, F, 0, M.alu, ['p2floor']);
-      box(g, xe - FD / 2 + s * FD / 2, H - F, -R, xe + FD / 2 + s * FD / 2, H, 0, M.alu, ['p4']);
-      box(g, xe - FD / 2 + s * FD / 2, F, -R, xe + FD / 2 + s * FD / 2, H - F, -R + F, M.alu, ['p2wall']);
-      box(g, xe + s * FD / 2 - GT / 2, F, -R + F * 0.5, xe + s * FD / 2 + GT / 2, H - F, -0.015, M.glass, ['glass']);
-      box(g, xe - 0.6, 0, -R - 0.12, xe + 0.6, H, -R, M.wall);
+      const rz = POSTW ? FD / 2 - POSTW : 0;   // Rückwandprofile enden am Eckpfosten
+      const rx = [Math.min(xe, xe + s * FD), Math.max(xe, xe + s * FD)];
+      const rEnd = POSTW ? rz : FD / 2, rCut = POSTW ? null : { along: 'x', ref: xe, sign: -s };
+      member(gp, 'z', -R, rEnd, { x: rx, y: [0, F] }, { along: 'y', ref: 0, sign: 1 }, rCut, M.alu, ['p2floor']);
+      member(gp, 'z', -R, rEnd, { x: rx, y: [H - F, H] }, null, rCut, M.alu, ['p4']);
+      member(gp, 'y', 0, H - F, { x: rx, z: [-R, -R + F] }, { along: 'z', ref: -R, sign: 1 }, null, M.alu, ['p2wall']);
+      box(gp, xe + s * FD / 2 - GT / 2, F, -R + F * 0.5, xe + s * FD / 2 + GT / 2, H - F, -0.015, M.glass, ['glass']);
+      box(gp, xe - 0.6, 0, -R - 0.12, xe + 0.6, H, -R, M.wall);
       A.M.push([xe, 0.02, 0], [xe, H - 0.02, 0]);
       A.H.push([xe + s * FD / 2, 0.02, -R + F / 2]);
       A.J.push([xe + s * FD / 2, H - 0.02, -R + F / 2]);
       A.glass.push([xe - s * 0.03, 1.35, -R / 2]);
       // Option Eckpfosten: vom Boden bis zur Decke in der Ecke (OFFICE 37 × 37 mm, XL 49 × 49 mm)
-      if (cfg.post) { const P = cfg.xl ? 0.049 : 0.037; box(g, Math.min(xe, xe + s * P), 0, FD / 2 - P, Math.max(xe, xe + s * P), H, FD / 2, M.alu, ['cpost']); }
-      [-0.12, -R + 0.12].forEach(bz => { box(g, xe + s * FD / 2 - 0.01, F - 0.006, bz - 0.04, xe + s * FD / 2 + 0.01, F - 0.001, bz + 0.04, M.wood, ['blocks']); A.blocks.push([xe - s * 0.03, F, bz]); });
+      if (cfg.post) { const P = cfg.xl ? 0.049 : 0.037; box(gp, Math.min(xe, xe + s * P), 0, FD / 2 - P, Math.max(xe, xe + s * P), H, FD / 2, M.alu, ['cpost']); }
+      [-0.12, -R + 0.12].forEach(bz => { box(gp, xe + s * FD / 2 - 0.01, F - 0.006, bz - 0.04, xe + s * FD / 2 + 0.01, F - 0.001, bz + 0.04, M.wood, ['blocks']); A.blocks.push([xe - s * 0.03, F, bz]); });
     }
 
     G = { W, d, fTop, wallL, wallR, S, cornerSide, tJ };
@@ -818,7 +883,8 @@ activeSteps().forEach((step, i) => {
   // Arbeitsschritt: Text, optional mit Zeichnungen direkt darunter (row: nebeneinander)
   function workStep(item, cfg) {
     const it = typeof item === 'string' ? { t: item } : item;
-    const figs = (val(it.fig, cfg) || []).map(f => val(f, cfg)).filter(Boolean);
+    const figs = (val(it.fig, cfg) || []).map(f => val(f, cfg)).filter(Boolean)
+      .map(f => typeof f === 'string' ? BR.img(f) : f.src ? Object.assign({}, f, { src: BR.img(f.src) }) : f);
     return `<li><div class="ws-text">${T(val(it.t, cfg))}</div>${figs.length ? `
       <div class="ws-figs${it.row ? ' row' : ''}"${it.row ? ` style="grid-template-columns:repeat(${figs.length},1fr)"` : ''}>
         ${figs.map(figItem).join('')}
@@ -1305,6 +1371,8 @@ activeSteps().forEach((step, i) => {
 
       ${partsOf(step, cfg).length ? `<div class="section"><h3>${T('Benötigte Teile')}</h3>
         <div class="parts">${partsOf(step, cfg).map(partRow).join('')}</div></div>` : ''}
+
+      ${step.id === 'kabelkanal' && cfg.cable ? `<div class="section"><div class="cc-size"><span>${T('Größe des Kabelkanals wählen:')}</span>${[80, 130].map(n => `<button data-ccsize="${n}" class="${cfg.ccSize === n ? 'active' : ''}">CC ${n}</button>`).join('')}</div></div>` : ''}
 
       <div class="section">
         <h3>${T('Montage')}</h3>
